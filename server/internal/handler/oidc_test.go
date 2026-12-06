@@ -175,6 +175,51 @@ func TestOIDCLoginRejectsStateMismatchBeforeTokenExchange(t *testing.T) {
 	}
 }
 
+func TestOIDCMergeClaimEmailKeepsVerificationBoundToAddress(t *testing.T) {
+	verified := oidcClaims{Email: "first@example.com", EmailVerified: true}
+	if _, err := mergeOIDCClaims(verified, oidcClaims{Email: "second@example.com"}); err == nil {
+		t.Fatal("different UserInfo and ID token email accepted")
+	}
+	got, err := mergeOIDCClaims(verified, oidcClaims{Name: "Profile"})
+	if err != nil || got.Email != verified.Email || !got.EmailVerified || got.Name != "Profile" {
+		t.Fatalf("profile claims should not replace verified email: %+v, %v", got, err)
+	}
+	got, err = mergeOIDCClaims(oidcClaims{}, oidcClaims{Email: "second@example.com"})
+	if err != nil || got.Email != "second@example.com" || got.EmailVerified {
+		t.Fatalf("UserInfo-only email should use its own unverified status: %+v, %v", got, err)
+	}
+}
+
+func TestOIDCLoginClearsMatchedFlowInResponse(t *testing.T) {
+	t.Setenv("OIDC_ISSUER_URL", "https://auth.example.com")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("OIDC_CLIENT_SECRET", "secret")
+	t.Setenv("OIDC_REDIRECT_URI", "https://app.example.com/auth/callback")
+	flow, err := auth.NewOIDCFlow("", "verifier")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := httptest.NewRecorder()
+	if err := auth.SetOIDCFlowCookie(cookie, flow); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(oidcLoginRequest{State: flow.State})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/auth/oidc", strings.NewReader(string(body)))
+	req.AddCookie(cookie.Result().Cookies()[0])
+	w := httptest.NewRecorder()
+	testHandler.OIDCLogin(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d; missing code should fail", w.Code)
+	}
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != auth.OIDCFlowCookieName || cookies[0].MaxAge != -1 {
+		t.Fatalf("matched flow must be cleared in response headers: %v", cookies)
+	}
+}
+
 func TestValidOIDCURL(t *testing.T) {
 	tests := map[string]bool{
 		"https://auth.example.com/application/o/multica": true,

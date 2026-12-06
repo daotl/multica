@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Platform, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { router, useLocalSearchParams } from "expo-router";
+import { router } from "expo-router";
+import { randomUUID } from "expo-crypto";
 import * as Haptics from "expo-haptics";
 import * as WebBrowser from "expo-web-browser";
 import { useQueryClient } from "@tanstack/react-query";
@@ -25,15 +26,12 @@ export default function Login() {
   const sendCode = useAuthStore((s) => s.sendCode);
   const loginWithToken = useAuthStore((s) => s.loginWithToken);
   const queryClient = useQueryClient();
-  const { authError } = useLocalSearchParams<{ authError?: string }>();
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [oidcProviderName, setOidcProviderName] = useState<string | null>(null);
   const [oidcSubmitting, setOidcSubmitting] = useState(false);
-  const mobileLoginUrl = buildMobileLoginUrl(
-    process.env.EXPO_PUBLIC_WEB_URL ?? "",
-  );
+  const webURL = process.env.EXPO_PUBLIC_WEB_URL ?? "";
 
   useEffect(() => {
     let active = true;
@@ -44,10 +42,6 @@ export default function Login() {
       active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (authError) setError(authError);
-  }, [authError]);
 
   const onSubmit = async () => {
     const trimmed = email.trim();
@@ -67,6 +61,8 @@ export default function Login() {
   };
 
   const onOIDCLogin = async () => {
+    const nonce = randomUUID();
+    const mobileLoginUrl = buildMobileLoginUrl(webURL, nonce);
     if (!mobileLoginUrl) return;
     void Haptics.selectionAsync();
     setOidcSubmitting(true);
@@ -77,7 +73,7 @@ export default function Login() {
         AUTH_CALLBACK_URL,
       );
       if (result.type !== "success") return;
-      const token = getAuthHandoffToken(result.url);
+      const token = getAuthHandoffToken(result.url, nonce);
       if (!token) {
         setError("Couldn't complete single sign-on. Try again.");
         return;
@@ -143,7 +139,7 @@ export default function Login() {
             <Text>{submitting ? t("login.sending") : t("login.send_code")}</Text>
           </Button>
 
-          {oidcProviderName && mobileLoginUrl ? (
+          {oidcProviderName && webURL ? (
             <View className="gap-4">
               <View className="flex-row items-center gap-3">
                 <View className="h-px flex-1 bg-border" />

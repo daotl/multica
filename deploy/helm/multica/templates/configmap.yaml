@@ -37,7 +37,6 @@ data:
   OIDC_SCOPES: {{ .Values.backend.config.oidcScopes | quote }}
   OIDC_ALLOWED_GROUPS: {{ .Values.backend.config.oidcAllowedGroups | quote }}
   OIDC_GROUPS_CLAIM: {{ .Values.backend.config.oidcGroupsClaim | quote }}
-  OIDC_REQUIRE_VERIFIED_EMAIL: {{ .Values.backend.config.oidcRequireVerifiedEmail | quote }}
   S3_BUCKET: {{ .Values.backend.config.s3Bucket | quote }}
   S3_REGION: {{ .Values.backend.config.s3Region | quote }}
   CLOUDFRONT_DOMAIN: {{ .Values.backend.config.cloudfrontDomain | quote }}

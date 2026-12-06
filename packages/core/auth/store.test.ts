@@ -246,5 +246,7 @@ describe("authStore.loginWithOIDC", () => {
     expect(api.setToken).toHaveBeenCalledWith("oidc-jwt");
     expect(store.getState().user).toEqual(fakeUser);
     expect(result.appState).toBe("next:/invite/123");
+    expect(store.getState().status).toBe("authenticated");
+    expect(store.getState().isLoading).toBe(false);
   });
 });

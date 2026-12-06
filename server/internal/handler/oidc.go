@@ -26,15 +26,14 @@ const (
 )
 
 type oidcRuntimeConfig struct {
-	IssuerURL            string
-	ClientID             string
-	ClientSecret         string
-	RedirectURI          string
-	ProviderName         string
-	Scopes               []string
-	AllowedGroups        []string
-	GroupsClaim          string
-	RequireVerifiedEmail bool
+	IssuerURL     string
+	ClientID      string
+	ClientSecret  string
+	RedirectURI   string
+	ProviderName  string
+	Scopes        []string
+	AllowedGroups []string
+	GroupsClaim   string
 }
 
 type oidcStartRequest struct {
@@ -71,14 +70,13 @@ var oidcProviders sync.Map
 
 func loadOIDCRuntimeConfig() (oidcRuntimeConfig, error) {
 	cfg := oidcRuntimeConfig{
-		IssuerURL:            strings.TrimSpace(os.Getenv("OIDC_ISSUER_URL")),
-		ClientID:             strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID")),
-		ClientSecret:         strings.TrimSpace(os.Getenv("OIDC_CLIENT_SECRET")),
-		RedirectURI:          strings.TrimSpace(os.Getenv("OIDC_REDIRECT_URI")),
-		ProviderName:         strings.TrimSpace(os.Getenv("OIDC_PROVIDER_NAME")),
-		AllowedGroups:        splitCommaSeparated(os.Getenv("OIDC_ALLOWED_GROUPS")),
-		GroupsClaim:          strings.TrimSpace(os.Getenv("OIDC_GROUPS_CLAIM")),
-		RequireVerifiedEmail: os.Getenv("OIDC_REQUIRE_VERIFIED_EMAIL") != "false",
+		IssuerURL:     strings.TrimSpace(os.Getenv("OIDC_ISSUER_URL")),
+		ClientID:      strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID")),
+		ClientSecret:  strings.TrimSpace(os.Getenv("OIDC_CLIENT_SECRET")),
+		RedirectURI:   strings.TrimSpace(os.Getenv("OIDC_REDIRECT_URI")),
+		ProviderName:  strings.TrimSpace(os.Getenv("OIDC_PROVIDER_NAME")),
+		AllowedGroups: splitCommaSeparated(os.Getenv("OIDC_ALLOWED_GROUPS")),
+		GroupsClaim:   strings.TrimSpace(os.Getenv("OIDC_GROUPS_CLAIM")),
 	}
 	if cfg.IssuerURL == "" || cfg.ClientID == "" || cfg.ClientSecret == "" || cfg.RedirectURI == "" {
 		return oidcRuntimeConfig{}, errors.New("OIDC is not configured")
@@ -141,6 +139,30 @@ func readOIDCClaims(read func(any) error, claims *oidcClaims, groupsClaim string
 	return nil
 }
 
+// UserInfo may enrich a token, but evidence of email ownership must apply
+// to the same address. Inconsistent provider addresses fail closed.
+func mergeOIDCClaims(claims, userInfo oidcClaims) (oidcClaims, error) {
+	claims.Email = strings.ToLower(strings.TrimSpace(claims.Email))
+	userInfo.Email = strings.ToLower(strings.TrimSpace(userInfo.Email))
+	if userInfo.Email != "" {
+		if claims.Email != "" && claims.Email != userInfo.Email {
+			return oidcClaims{}, errors.New("OIDC email claims do not match")
+		}
+		claims.Email = userInfo.Email
+		claims.EmailVerified = claims.EmailVerified || userInfo.EmailVerified
+	}
+	if userInfo.Name != "" {
+		claims.Name = userInfo.Name
+	}
+	if userInfo.Picture != "" {
+		claims.Picture = userInfo.Picture
+	}
+	if userInfo.Groups != nil {
+		claims.Groups = userInfo.Groups
+	}
+	return claims, nil
+}
+
 func oidcGroupAllowed(userGroups, allowedGroups []string) bool {
 	if len(allowedGroups) == 0 {
 		return true
@@ -154,7 +176,7 @@ func oidcGroupAllowed(userGroups, allowedGroups []string) bool {
 }
 
 func validOIDCURL(value *url.URL) bool {
-	if value == nil || value.Host == "" {
+	if value == nil || value.Hostname() == "" || value.User != nil || value.Fragment != "" {
 		return false
 	}
 	if value.Scheme == "https" {
@@ -228,7 +250,6 @@ func (h *Handler) StartOIDCLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
-	defer auth.ClearOIDCFlowCookie(w)
 	cfg, err := loadOIDCRuntimeConfig()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error())
@@ -244,6 +265,7 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid or expired OIDC state")
 		return
 	}
+	auth.ClearOIDCFlowCookie(w)
 	if req.Code == "" {
 		writeError(w, http.StatusBadRequest, "code is required")
 		return
@@ -259,7 +281,7 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 	config := oidcOAuthConfig(cfg, provider)
 	token, err := config.Exchange(ctx, req.Code, oauth2.VerifierOption(flow.CodeVerifier))
 	if err != nil {
-		slog.Warn("OIDC token exchange failed", append(logger.RequestAttrs(r), "error", err)...)
+		slog.Warn("OIDC token exchange failed", logger.RequestAttrs(r)...)
 		writeError(w, http.StatusBadRequest, "failed to exchange OIDC authorization code")
 		return
 	}
@@ -272,6 +294,10 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		slog.Warn("OIDC ID token verification failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusUnauthorized, "failed to verify OIDC ID token")
+		return
+	}
+	if idToken.Subject == "" {
+		writeError(w, http.StatusUnauthorized, "missing OIDC subject")
 		return
 	}
 	if idToken.Nonce != flow.Nonce {
@@ -289,8 +315,15 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusUnauthorized, "OIDC userinfo subject does not match ID token")
 			return
 		}
-		if err := readOIDCClaims(userInfo.Claims, &claims, cfg.GroupsClaim); err != nil {
-			slog.Warn("failed to parse OIDC userinfo claims", append(logger.RequestAttrs(r), "error", err)...)
+		var profile oidcClaims
+		if err := readOIDCClaims(userInfo.Claims, &profile, cfg.GroupsClaim); err != nil {
+			writeError(w, http.StatusBadGateway, "failed to parse OIDC userinfo claims")
+			return
+		}
+		claims, err = mergeOIDCClaims(claims, profile)
+		if err != nil {
+			writeError(w, http.StatusForbidden, err.Error())
+			return
 		}
 	}
 	claims.Email = strings.ToLower(strings.TrimSpace(claims.Email))
@@ -298,7 +331,7 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "OIDC account has no email")
 		return
 	}
-	if cfg.RequireVerifiedEmail && !claims.EmailVerified {
+	if !claims.EmailVerified {
 		writeError(w, http.StatusForbidden, "OIDC account email is not verified")
 		return
 	}
@@ -308,9 +341,11 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	user, isNew, err := h.resolveOIDCUser(ctx, idToken.Issuer, idToken.Subject, claims.Email)
 	if err != nil {
-		var signupErr SignupError
-		if errors.As(err, &signupErr) {
-			writeError(w, http.StatusForbidden, signupErr.Error())
+		if writeGoogleLoginActionableError(w, err) {
+			return
+		}
+		if errors.Is(err, auth.ErrAccountDeleted) {
+			writeError(w, http.StatusForbidden, "OIDC account is no longer available; sign in again")
 			return
 		}
 		slog.Error("failed to resolve OIDC identity", append(logger.RequestAttrs(r), "error", err)...)
@@ -341,6 +376,20 @@ func (h *Handler) resolveOIDCUser(ctx context.Context, issuer, subject, email st
 	queries := h.Queries.WithTx(tx)
 	user, err := queries.GetUserByOIDCIdentity(ctx, db.GetUserByOIDCIdentityParams{Issuer: issuer, Subject: subject})
 	if err == nil {
+		// Serialize writes for the account with its deletion transaction.
+		user, err = queries.LockUserForDeletion(ctx, user.ID)
+		if err != nil {
+			return db.User{}, false, err
+		}
+		if user.DeletedAt.Valid {
+			return db.User{}, false, auth.ErrAccountDeleted
+		}
+		if !auth.IsEmailAccessAllowed(user.Email) {
+			return db.User{}, false, ErrEmailNotAllowed
+		}
+		if auth.IsTemporarilyDisabledUser(uuidToString(user.ID), user.Email) {
+			return db.User{}, false, auth.ErrTemporarilyDisabledUser
+		}
 		if err := queries.UpdateOIDCIdentityEmail(ctx, db.UpdateOIDCIdentityEmailParams{Issuer: issuer, Subject: subject, Email: email}); err != nil {
 			return db.User{}, false, err
 		}
@@ -358,6 +407,15 @@ func (h *Handler) resolveOIDCUser(ctx context.Context, issuer, subject, email st
 	user, isNew, err := h.findOrCreateUserWithQueries(ctx, queries, email)
 	if err != nil {
 		return db.User{}, false, err
+	}
+	if !isNew {
+		user, err = queries.LockUserForDeletion(ctx, user.ID)
+		if err != nil {
+			return db.User{}, false, err
+		}
+		if user.DeletedAt.Valid || user.Email != email {
+			return db.User{}, false, auth.ErrAccountDeleted
+		}
 	}
 	if err := queries.CreateOIDCIdentity(ctx, db.CreateOIDCIdentityParams{
 		Issuer: issuer, Subject: subject, UserID: user.ID, Email: email,

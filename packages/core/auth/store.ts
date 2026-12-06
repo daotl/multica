@@ -49,7 +49,7 @@ export interface AuthState {
   sendCode: (email: string) => Promise<void>;
   verifyCode: (email: string, code: string) => Promise<User>;
   loginWithGoogle: (code: string, redirectUri: string) => Promise<User>;
-  loginWithOIDC: (code: string, state: string) => Promise<{ user: User; token: string; appState: string }>;
+  loginWithOIDC: (code: string, state: string, acceptSession?: (appState: string) => boolean) => Promise<{ user: User; token: string; appState: string }>;
   loginWithToken: (token: string) => Promise<User>;
   logout: () => void;
   sessionExpired: (reason?: SessionEndReason) => void;
@@ -106,15 +106,16 @@ export function createAuthStore(options: AuthStoreOptions) {
       return user;
     },
 
-    loginWithOIDC: async (code: string, state: string) => {
+    loginWithOIDC: async (code, state, acceptSession = () => true) => {
       const { token, user, app_state: appState = "" } = await api.oidcLogin(code, state);
+      if (!acceptSession(appState)) return { user, token, appState };
       if (!cookieAuth) {
         storage.setItem("multica_token", token);
         api.setToken(token);
       }
       onLogin?.();
       identifyAnalytics(user.id, { email: user.email, name: user.name });
-      set({ user });
+      set({ user, isLoading: false, status: "authenticated", expired: false, accessNotAllowed: false });
       return { user, token, appState };
     },
 

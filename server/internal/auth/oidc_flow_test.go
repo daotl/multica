@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 func TestOIDCFlowCookieRoundTrip(t *testing.T) {
@@ -22,6 +24,9 @@ func TestOIDCFlowCookieRoundTrip(t *testing.T) {
 	}
 	if !cookies[0].HttpOnly || !cookies[0].Secure {
 		t.Fatalf("OIDC flow cookie must be HttpOnly and Secure: %#v", cookies[0])
+	}
+	if _, err := jwt.Parse(cookies[0].Value, func(*jwt.Token) (any, error) { return JWTSecret(), nil }); err == nil {
+		t.Fatal("flow cookie must not verify under the session signing key")
 	}
 	req := httptest.NewRequest(http.MethodPost, "/auth/oidc", nil)
 	req.AddCookie(cookies[0])

@@ -247,7 +247,7 @@ describe("LoginPage", () => {
   });
 
   it("mints a token and deep-links to mobile when already logged in with platform=mobile", async () => {
-    searchParamsState.params = new URLSearchParams({ platform: "mobile" });
+    searchParamsState.params = new URLSearchParams({ platform: "mobile", mobile_nonce: "mobile-fixture-test-nonce" });
     authStateRef.state.user = { id: "u1", email: "test@multica.ai" };
     mockIssueCliToken.mockResolvedValue({ token: "mobile-handoff-jwt" });
 
@@ -263,7 +263,7 @@ describe("LoginPage", () => {
 
       await waitFor(() => {
         expect(hrefSetter).toHaveBeenCalledWith(
-          "multica://auth/callback?token=mobile-handoff-jwt",
+          "multica://auth/callback?token=mobile-handoff-jwt&mobile_nonce=mobile-fixture-test-nonce",
         );
       });
       expect(

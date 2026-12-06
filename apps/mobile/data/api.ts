@@ -219,6 +219,7 @@ class ApiClient {
   private async fetch<T>(
     path: string,
     init: RequestInit & { signal?: AbortSignal } = {},
+    credentialOverride?: string,
   ): Promise<T> {
     const rid = createRequestId();
     const start = Date.now();
@@ -232,9 +233,8 @@ class ApiClient {
       "X-Request-ID": rid,
       ...((init.headers as Record<string, string>) ?? {}),
     };
-    if (this.token) {
-      headers["Authorization"] = `Bearer ${this.token}`;
-    }
+    const credential = credentialOverride ?? this.token;
+    if (credential) headers["Authorization"] = `Bearer ${credential}`;
     // Backend middleware (server/internal/middleware/workspace.go) resolves
     // slug → ws UUID and gates membership. Mirrors packages/core/api/client.ts.
     const slug = getCurrentSlug();
@@ -303,7 +303,7 @@ class ApiClient {
       // 401 sign-out hook: invoke once, let the platform layer (auth-store)
       // clear the token + navigate. Subsequent requests in flight will also
       // 401 and re-enter here, so the callback must be idempotent.
-      if (res.status === 401) {
+      if (res.status === 401 && credentialOverride === undefined && credential === this.token) {
         this.options.onUnauthorized?.();
       }
 
@@ -434,6 +434,13 @@ class ApiClient {
       EMPTY_USER,
       { ...opts, endpoint: "getMe" },
     );
+  }
+
+  async getMeWithToken(token: string): Promise<User> {
+    const raw = await this.fetch<unknown>("/api/me", {}, token);
+    const user = parseWithFallback(raw, UserSchema, EMPTY_USER, { endpoint: "getMeWithToken" });
+    if (!user.id) throw new Error("Invalid sign-in response");
+    return user;
   }
 
   async getConfig(opts?: { signal?: AbortSignal }): Promise<AppConfigResponse> {

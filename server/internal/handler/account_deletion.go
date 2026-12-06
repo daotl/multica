@@ -737,6 +737,9 @@ func (h *Handler) commitAccountDeletion(ctx context.Context, userID pgtype.UUID,
 		}
 		return out, err
 	}
+	if err := qtx.DeleteOIDCIdentitiesByUser(ctx, userID); err != nil {
+		return out, err
+	}
 	if out.patHashes, err = qtx.DeletePersonalAccessTokensByUser(ctx, userID); err != nil {
 		return out, err
 	}

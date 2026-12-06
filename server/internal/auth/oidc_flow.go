@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -50,8 +52,15 @@ func NewOIDCFlow(appState, codeVerifier string) (OIDCFlow, error) {
 	}, nil
 }
 
+// A pre-login credential must never verify as an application session.
+func oidcFlowSigningKey() []byte {
+	mac := hmac.New(sha256.New, JWTSecret())
+	mac.Write([]byte("multica:oidc-flow:v1"))
+	return mac.Sum(nil)
+}
+
 func SetOIDCFlowCookie(w http.ResponseWriter, flow OIDCFlow) error {
-	value, err := jwt.NewWithClaims(jwt.SigningMethodHS256, flow).SignedString(JWTSecret())
+	value, err := jwt.NewWithClaims(jwt.SigningMethodHS256, flow).SignedString(oidcFlowSigningKey())
 	if err != nil {
 		return err
 	}
@@ -76,7 +85,7 @@ func ReadOIDCFlowCookie(r *http.Request) (OIDCFlow, error) {
 	}
 	claims := OIDCFlow{}
 	token, err := jwt.ParseWithClaims(cookie.Value, &claims, func(token *jwt.Token) (any, error) {
-		return JWTSecret(), nil
+		return oidcFlowSigningKey(), nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithAudience(oidcFlowAudience), jwt.WithExpirationRequired())
 	if err != nil || !token.Valid || claims.State == "" || claims.Nonce == "" || claims.CodeVerifier == "" {
 		return OIDCFlow{}, ErrInvalidOIDCFlow

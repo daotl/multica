@@ -14,7 +14,7 @@ import { create } from "zustand";
 import type { User } from "@multica/core/types";
 import { api, ApiError } from "./api";
 import { clearToken, getToken, setToken } from "./secure-storage";
-import { invalidateSessionEpoch } from "./session-epoch";
+import { currentSessionEpoch, invalidateSessionEpoch, sessionEpochChanged } from "./session-epoch";
 import { useWorkspaceStore } from "./workspace-store";
 
 interface AuthState {
@@ -30,7 +30,7 @@ interface AuthState {
   setUser: (user: User) => void;
 }
 
-export const useAuthStore = create<AuthState>((set, get) => ({
+export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   isLoading: true,
 
@@ -81,18 +81,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   loginWithToken: async (token) => {
-    const previousToken = await getToken();
+    if (!token) throw new Error("Missing sign-in token");
+    const initialEpoch = currentSessionEpoch();
+    const user = await api.getMeWithToken(token);
+    if (sessionEpochChanged(initialEpoch)) throw new Error("Sign-in was superseded");
+    invalidateSessionEpoch();
+    const signInEpoch = currentSessionEpoch();
+    await setToken(token);
+    if (sessionEpochChanged(signInEpoch)) throw new Error("Sign-in was superseded");
     api.setToken(token);
-    try {
-      const user = await api.getMe();
-      await setToken(token);
-      set({ user, isLoading: false });
-      return user;
-    } catch (err) {
-      api.setToken(previousToken);
-      if (!get().user) set({ isLoading: false });
-      throw err;
-    }
+    set({ user, isLoading: false });
+    return user;
   },
 
   logout: async () => {

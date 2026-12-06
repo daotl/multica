@@ -176,6 +176,15 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	return i, err
 }
 
+const deleteOIDCIdentitiesByUser = `-- name: DeleteOIDCIdentitiesByUser :exec
+DELETE FROM user_oidc_identity WHERE user_id = $1
+`
+
+func (q *Queries) DeleteOIDCIdentitiesByUser(ctx context.Context, userID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, deleteOIDCIdentitiesByUser, userID)
+	return err
+}
+
 const getUser = `-- name: GetUser :one
 SELECT id, name, email, avatar_url, created_at, updated_at, onboarded_at, onboarding_questionnaire, cloud_waitlist_email, cloud_waitlist_reason, starter_content_state, language, profile_description, timezone, whats_new_seen_version, star_prompt_shown_count, star_prompt_last_shown_at, star_prompt_starred_at, deleted_at FROM "user"
 WHERE id = $1

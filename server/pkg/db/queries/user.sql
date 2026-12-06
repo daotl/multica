@@ -21,6 +21,9 @@ UPDATE user_oidc_identity
 SET email = $3, updated_at = now()
 WHERE issuer = $1 AND subject = $2 AND email IS DISTINCT FROM $3;
 
+-- name: DeleteOIDCIdentitiesByUser :exec
+DELETE FROM user_oidc_identity WHERE user_id = $1;
+
 -- name: GetUsersByIDs :many
 -- Batch lookup from the GLOBAL user table (not gated on membership, so departed
 -- members still render). Used to enrich attribution initiator / originator refs on

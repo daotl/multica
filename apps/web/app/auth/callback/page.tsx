@@ -63,7 +63,7 @@ function oidcAppState(appState: string) {
 
 function nativeCallbackUrl(handoff: DesktopHandoffState) {
   return handoff.mobile
-    ? `multica://auth/callback?token=${encodeURIComponent(handoff.token)}`
+    ? `multica://auth/callback?token=${encodeURIComponent(handoff.token)}&mobile_nonce=${encodeURIComponent(handoff.nonce ?? "")}`
     : buildDesktopCallbackUrl(handoff.token, handoff.nonce);
 }
 
@@ -137,7 +137,10 @@ function CallbackContent() {
     if (stateParam?.startsWith("oidc.")) {
       if (configStatus === "idle" || configStatus === "loading") return;
       exchangedCodeRef.current = code;
-      loginWithOIDC(code, stateParam)
+      loginWithOIDC(code, stateParam, (appState) => {
+        const destination = oidcAppState(appState);
+        return !destination.has("cli_callback") && !destination.has("platform");
+      })
         .then(({ user, token, appState }) => {
           const destination = oidcAppState(appState);
           const cliCallback = destination.get("cli_callback");
@@ -154,8 +157,10 @@ function CallbackContent() {
           }
           const platform = destination.get("platform");
           if (platform === "desktop" || platform === "mobile") {
-            const handoff = { token, nonce: destination.get("desktop_nonce"), mobile: platform === "mobile" };
-            if (!handoff.mobile && !handoff.nonce) {
+            const mobile = platform === "mobile";
+            const nonce = destination.get(mobile ? "mobile_nonce" : "desktop_nonce");
+            const handoff = { token, nonce, mobile };
+            if (!nonce || (mobile && !/^[-a-zA-Z0-9]{16,64}$/.test(nonce))) {
               setError({ kind: "invalid_state" });
               return;
             }

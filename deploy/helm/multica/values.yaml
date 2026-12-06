@@ -211,12 +211,12 @@ backend:
     googleRedirectUri: http://multica.dev.lan/auth/callback
     oidcIssuerUrl: ""
     oidcClientId: ""
-    oidcRedirectUri: http://multica.dev.lan/auth/callback
+    # Set the exact HTTPS callback for the deployed frontend when enabling OIDC.
+    oidcRedirectUri: ""
     oidcProviderName: OpenID Connect
     oidcScopes: openid profile email
     oidcAllowedGroups: ""
     oidcGroupsClaim: groups
-    oidcRequireVerifiedEmail: true
     s3Bucket: ""
     s3Region: us-west-2
     cloudfrontDomain: ""

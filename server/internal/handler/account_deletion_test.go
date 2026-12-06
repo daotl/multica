@@ -111,6 +111,10 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	userID, email := newDeletionTestUser(t, "zh-Hans")
+	oidcIdentity := db.GetUserByOIDCIdentityParams{Issuer: "https://accounts.example.test", Subject: uuid.NewString()}
+	dbfx.Insert(t, "user_oidc_identity", testutil.Cols{
+		"issuer": oidcIdentity.Issuer, "subject": oidcIdentity.Subject, "user_id": userID, "email": email,
+	})
 
 	// A workspace only this account belongs to: deleted with it.
 	solo := dbfx.Workspace(t, "Solo <b>space</b>", "account-deletion-solo-"+uuid.NewString()[:8])
@@ -218,6 +222,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	testutil.Call(t, testHandler.DeleteAccount, deletionRequest(userID, http.MethodPost, "/api/me/deletion", map[string]any{
 		"email": email, "code": code, "workspace_ids_to_delete": []string{solo},
 	})).Want(http.StatusOK)
+	if _, err := testHandler.Queries.GetUserByOIDCIdentity(ctx, oidcIdentity); !isNotFound(err) {
+		t.Fatalf("deleted account retains an OIDC identity: %v", err)
+	}
 
 	// The commit: tombstone, credentials gone, audit row.
 	user, err := testHandler.Queries.GetUser(ctx, parseUUID(userID))

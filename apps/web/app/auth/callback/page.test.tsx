@@ -366,6 +366,7 @@ describe("CallbackPage", () => {
       expect(mockLoginWithOIDC).toHaveBeenCalledWith(
         "test-code",
         "oidc.server-generated-state",
+        expect.any(Function),
       );
       expect(mockPush).toHaveBeenCalledWith("/invite/oidc-invite");
     });
@@ -395,7 +396,7 @@ describe("CallbackPage", () => {
     mockLoginWithOIDC.mockResolvedValue({
       user: makeUser(),
       token: "mobile-oidc-token",
-      appState: "platform:mobile",
+      appState: "platform:mobile,mobile_nonce:mobile-fixture-test-nonce",
     });
 
     const hrefSetter = vi.fn();
@@ -410,7 +411,7 @@ describe("CallbackPage", () => {
 
       await waitFor(() => {
         expect(hrefSetter).toHaveBeenCalledWith(
-          "multica://auth/callback?token=mobile-oidc-token",
+          "multica://auth/callback?token=mobile-oidc-token&mobile_nonce=mobile-fixture-test-nonce",
         );
       });
       expect(mockPush).not.toHaveBeenCalled();

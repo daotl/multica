@@ -93,13 +93,14 @@ function LoginPageContent() {
   const platform = searchParams.get("platform");
   const desktopNonce = searchParams.get("desktop_nonce") || "";
   const isDesktopHandoff = platform === "desktop" && cliCallbackRaw === null;
-  const isMobileHandoff = platform === "mobile" && cliCallbackRaw === null;
+  const mobileNonce = searchParams.get("mobile_nonce") ?? "";
+  const isMobileHandoff = platform === "mobile" && cliCallbackRaw === null && /^[-a-zA-Z0-9]{16,64}$/.test(mobileNonce);
   const isAppHandoff = isDesktopHandoff || isMobileHandoff;
   const appHandoffUrl = useCallback(
     (token: string) => isMobileHandoff
-      ? `multica://auth/callback?token=${encodeURIComponent(token)}`
+      ? `multica://auth/callback?token=${encodeURIComponent(token)}&mobile_nonce=${encodeURIComponent(mobileNonce)}`
       : buildDesktopCallbackUrl(token, desktopNonce),
-    [isMobileHandoff, desktopNonce],
+    [isMobileHandoff, mobileNonce, desktopNonce],
   );
   // `next` carries a protected URL the user was originally headed to
   // (e.g. /invite/{id}). With URL-driven workspaces there is no legacy
@@ -219,6 +220,7 @@ function LoginPageContent() {
   const authAppState = [
     ["platform", isMobileHandoff ? "mobile" : googleStatePayload.platform],
     ["desktop_nonce", googleStatePayload.desktopNonce],
+    ["mobile_nonce", isMobileHandoff ? mobileNonce : null],
     ["next", nextUrl],
     ["cli_callback", googleStatePayload.cliCallback],
     ["cli_state", googleStatePayload.cliState],
