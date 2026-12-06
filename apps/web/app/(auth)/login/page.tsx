@@ -314,7 +314,7 @@ function LoginPageContent() {
     <LoginPage
       onSuccess={handleSuccess}
       google={
-        googleClientId
+        googleClientId && !isMobileHandoff
           ? {
               clientId: googleClientId,
               redirectUri: `${window.location.origin}/auth/callback`,

@@ -148,8 +148,8 @@ func mergeOIDCClaims(claims, userInfo oidcClaims) (oidcClaims, error) {
 		if claims.Email != "" && claims.Email != userInfo.Email {
 			return oidcClaims{}, errors.New("OIDC email claims do not match")
 		}
+		claims.EmailVerified = (claims.Email != "" && claims.EmailVerified) || userInfo.EmailVerified
 		claims.Email = userInfo.Email
-		claims.EmailVerified = claims.EmailVerified || userInfo.EmailVerified
 	}
 	if userInfo.Name != "" {
 		claims.Name = userInfo.Name
@@ -260,12 +260,12 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	flow, err := auth.ReadOIDCFlowCookie(r)
+	flow, err := auth.ReadOIDCFlowCookie(r, req.State)
 	if err != nil || req.State == "" || req.State != flow.State {
 		writeError(w, http.StatusBadRequest, "invalid or expired OIDC state")
 		return
 	}
-	auth.ClearOIDCFlowCookie(w)
+	auth.ClearOIDCFlowCookie(w, flow.State)
 	if req.Code == "" {
 		writeError(w, http.StatusBadRequest, "code is required")
 		return
@@ -339,6 +339,14 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusForbidden, "OIDC account is not in an allowed group")
 		return
 	}
+	if !auth.IsEmailAccessAllowed(claims.Email) {
+		writeGoogleLoginActionableError(w, ErrEmailNotAllowed)
+		return
+	}
+	if auth.IsTemporarilyDisabledUserEmail(claims.Email) {
+		writeGoogleLoginActionableError(w, auth.ErrTemporarilyDisabledUser)
+		return
+	}
 	user, isNew, err := h.resolveOIDCUser(ctx, idToken.Issuer, idToken.Subject, claims.Email)
 	if err != nil {
 		if writeGoogleLoginActionableError(w, err) {
@@ -352,7 +360,7 @@ func (h *Handler) OIDCLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to resolve OIDC account")
 		return
 	}
-	login, ok := h.completeFederatedLoginForUser(w, r, user, isNew, claims.Name, claims.Picture, "oidc")
+	login, ok := h.completeFederatedLoginForUser(w, r, user, isNew, claims.Name, claims.Picture, "oidc", oidcWebSession(flow.AppState))
 	if !ok {
 		return
 	}
@@ -426,6 +434,18 @@ func (h *Handler) resolveOIDCUser(ctx context.Context, issuer, subject, email st
 		return db.User{}, false, err
 	}
 	return user, isNew, nil
+}
+
+// Handoff metadata is read from the signed flow, not callback input. A
+// native or CLI handoff must not replace the existing browser session.
+func oidcWebSession(appState string) bool {
+	for _, part := range strings.Split(appState, ",") {
+		key, _, ok := strings.Cut(part, ":")
+		if ok && (key == "platform" || key == "cli_callback") {
+			return false
+		}
+	}
+	return true
 }
 
 func oidcConfigForPublicResponse() (string, bool) {

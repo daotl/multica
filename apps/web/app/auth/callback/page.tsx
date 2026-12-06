@@ -39,6 +39,7 @@ interface PendingCliAuth {
   email: string;
   callbackUrl: string;
   cliState: string;
+  skipLoginMarker?: boolean;
 }
 
 interface DesktopHandoffState {
@@ -151,7 +152,7 @@ function CallbackContent() {
             }
             setPendingCliAuth({
               token, email: user.email, callbackUrl: cliCallback,
-              cliState: destination.get("cli_state") ?? "",
+              cliState: destination.get("cli_state") ?? "", skipLoginMarker: true,
             });
             return;
           }
@@ -304,7 +305,7 @@ function CallbackContent() {
         loading={cliAuthorizing}
         onAuthorize={() => {
           setCliAuthorizing(true);
-          setLoggedInCookie();
+          if (!pendingCliAuth.skipLoginMarker) setLoggedInCookie();
           redirectToCliCallback(
             pendingCliAuth.callbackUrl,
             pendingCliAuth.token,

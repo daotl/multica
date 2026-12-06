@@ -112,9 +112,12 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 
 	userID, email := newDeletionTestUser(t, "zh-Hans")
 	oidcIdentity := db.GetUserByOIDCIdentityParams{Issuer: "https://accounts.example.test", Subject: uuid.NewString()}
-	dbfx.Insert(t, "user_oidc_identity", testutil.Cols{
-		"issuer": oidcIdentity.Issuer, "subject": oidcIdentity.Subject, "user_id": userID, "email": email,
-	})
+	if err := testHandler.Queries.CreateOIDCIdentity(ctx, db.CreateOIDCIdentityParams{
+		Issuer: oidcIdentity.Issuer, Subject: oidcIdentity.Subject, UserID: parseUUID(userID), Email: email,
+	}); err != nil {
+		t.Fatalf("seed OIDC identity: %v", err)
+	}
+	dbfx.Cleanup(t, `DELETE FROM user_oidc_identity WHERE issuer = $1 AND subject = $2`, oidcIdentity.Issuer, oidcIdentity.Subject)
 
 	// A workspace only this account belongs to: deleted with it.
 	solo := dbfx.Workspace(t, "Solo <b>space</b>", "account-deletion-solo-"+uuid.NewString()[:8])

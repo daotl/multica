@@ -63,12 +63,12 @@ func TestStartOIDCLoginUsesDiscoveryStateNonceAndPKCE(t *testing.T) {
 	}
 
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != auth.OIDCFlowCookieName {
+	if len(cookies) != 1 || !strings.HasPrefix(cookies[0].Name, auth.OIDCFlowCookiePrefix) {
 		t.Fatalf("OIDC flow cookie missing: %v", cookies)
 	}
 	flowRequest := httptest.NewRequest(http.MethodPost, "/auth/oidc", nil)
 	flowRequest.AddCookie(cookies[0])
-	flow, err := auth.ReadOIDCFlowCookie(flowRequest)
+	flow, err := auth.ReadOIDCFlowCookie(flowRequest, query.Get("state"))
 	if err != nil {
 		t.Fatalf("read OIDC flow cookie: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestOIDCMergeClaimEmailKeepsVerificationBoundToAddress(t *testing.T) {
 	if err != nil || got.Email != verified.Email || !got.EmailVerified || got.Name != "Profile" {
 		t.Fatalf("profile claims should not replace verified email: %+v, %v", got, err)
 	}
-	got, err = mergeOIDCClaims(oidcClaims{}, oidcClaims{Email: "second@example.com"})
+	got, err = mergeOIDCClaims(oidcClaims{EmailVerified: true}, oidcClaims{Email: "second@example.com"})
 	if err != nil || got.Email != "second@example.com" || got.EmailVerified {
 		t.Fatalf("UserInfo-only email should use its own unverified status: %+v, %v", got, err)
 	}
@@ -215,8 +215,22 @@ func TestOIDCLoginClearsMatchedFlowInResponse(t *testing.T) {
 		t.Fatalf("status = %d; missing code should fail", w.Code)
 	}
 	cookies := w.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Name != auth.OIDCFlowCookieName || cookies[0].MaxAge != -1 {
+	if len(cookies) != 1 || !strings.HasPrefix(cookies[0].Name, auth.OIDCFlowCookiePrefix) || cookies[0].MaxAge != -1 {
 		t.Fatalf("matched flow must be cleared in response headers: %v", cookies)
+	}
+}
+
+func TestOIDCBrowserSessionOnlyForWebDestination(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		want  bool
+	}{
+		{"", true}, {"next:%2Fissues", true}, {"platform:desktop,desktop_nonce:x", false},
+		{"platform:mobile,mobile_nonce:y", false}, {"cli_callback:http%3A%2F%2Flocalhost", false},
+	} {
+		if got := oidcWebSession(tc.state); got != tc.want {
+			t.Errorf("oidcWebSession(%q) = %v, want %v", tc.state, got, tc.want)
+		}
 	}
 }
 

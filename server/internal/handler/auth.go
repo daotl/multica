@@ -830,10 +830,10 @@ func (h *Handler) completeFederatedLogin(w http.ResponseWriter, r *http.Request,
 		writeError(w, http.StatusInternalServerError, "failed to create user")
 		return LoginResponse{}, false
 	}
-	return h.completeFederatedLoginForUser(w, r, user, isNew, name, picture, method)
+	return h.completeFederatedLoginForUser(w, r, user, isNew, name, picture, method, true)
 }
 
-func (h *Handler) completeFederatedLoginForUser(w http.ResponseWriter, r *http.Request, user db.User, isNew bool, name, picture, method string) (LoginResponse, bool) {
+func (h *Handler) completeFederatedLoginForUser(w http.ResponseWriter, r *http.Request, user db.User, isNew bool, name, picture, method string, setBrowserSession bool) (LoginResponse, bool) {
 	if isNew {
 		evt := analytics.Signup(uuidToString(user.ID), user.Email, signupSourceFromRequest(r))
 		evt.Properties["auth_method"] = method
@@ -876,13 +876,14 @@ func (h *Handler) completeFederatedLoginForUser(w http.ResponseWriter, r *http.R
 		return LoginResponse{}, false
 	}
 
-	if err := auth.SetAuthCookies(w, tokenString); err != nil {
-		slog.Warn("failed to set auth cookies", "error", err)
-	}
-
-	if h.CFSigner != nil {
-		for _, cookie := range h.CFSigner.SignedCookies(time.Now().Add(auth.AuthTokenTTL())) {
-			http.SetCookie(w, cookie)
+	if setBrowserSession {
+		if err := auth.SetAuthCookies(w, tokenString); err != nil {
+			slog.Warn("failed to set auth cookies", "error", err)
+		}
+		if h.CFSigner != nil {
+			for _, cookie := range h.CFSigner.SignedCookies(time.Now().Add(auth.AuthTokenTTL())) {
+				http.SetCookie(w, cookie)
+			}
 		}
 	}
 

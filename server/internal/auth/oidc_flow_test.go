@@ -30,12 +30,40 @@ func TestOIDCFlowCookieRoundTrip(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodPost, "/auth/oidc", nil)
 	req.AddCookie(cookies[0])
-	got, err := ReadOIDCFlowCookie(req)
+	got, err := ReadOIDCFlowCookie(req, flow.State)
 	if err != nil {
 		t.Fatalf("ReadOIDCFlowCookie: %v", err)
 	}
 	if got.State != flow.State || got.Nonce != flow.Nonce || got.CodeVerifier != flow.CodeVerifier || got.AppState != flow.AppState {
 		t.Fatalf("flow round trip mismatch: got %#v, want %#v", got, flow)
+	}
+}
+
+func TestOIDCFlowCookiesKeepConcurrentAttemptsSeparate(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/auth/oidc", nil)
+	var states []string
+	for _, appState := range []string{"next:/first", "next:/second"} {
+		flow, err := NewOIDCFlow(appState, "pkce-verifier")
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		if err := SetOIDCFlowCookie(w, flow); err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(w.Result().Cookies()[0])
+		states = append(states, flow.State)
+	}
+	for i, want := range []string{"next:/first", "next:/second"} {
+		flow, err := ReadOIDCFlowCookie(req, states[i])
+		if err != nil || flow.AppState != want {
+			t.Fatalf("flow %d: %v", i, err)
+		}
+	}
+	w := httptest.NewRecorder()
+	ClearOIDCFlowCookie(w, states[0])
+	if cookies := w.Result().Cookies(); len(cookies) != 1 || cookies[0].Name != oidcFlowCookieName(states[0]) || cookies[0].MaxAge != -1 {
+		t.Fatal("clearing one attempt must not remove the other")
 	}
 }
 
@@ -52,7 +80,7 @@ func TestOIDCFlowCookieRejectsTampering(t *testing.T) {
 	cookie.Value += "tampered"
 	req := httptest.NewRequest(http.MethodPost, "/auth/oidc", nil)
 	req.AddCookie(cookie)
-	if _, err := ReadOIDCFlowCookie(req); err == nil {
+	if _, err := ReadOIDCFlowCookie(req, flow.State); err == nil {
 		t.Fatal("ReadOIDCFlowCookie accepted a tampered cookie")
 	}
 }

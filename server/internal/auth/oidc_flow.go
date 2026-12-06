@@ -7,15 +7,16 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 )
 
 const (
-	OIDCFlowCookieName = "multica_oidc_flow"
-	oidcFlowAudience   = "multica-oidc-flow"
-	oidcFlowTTL        = 10 * time.Minute
+	OIDCFlowCookiePrefix = "multica_oidc_flow_"
+	oidcFlowAudience     = "multica-oidc-flow"
+	oidcFlowTTL          = 10 * time.Minute
 )
 
 var ErrInvalidOIDCFlow = errors.New("invalid or expired OIDC flow")
@@ -59,13 +60,29 @@ func oidcFlowSigningKey() []byte {
 	return mac.Sum(nil)
 }
 
+// Each attempt gets its own cookie; finishing one tab cannot cancel another.
+func oidcFlowCookieName(state string) string {
+	id, ok := strings.CutPrefix(state, "oidc.")
+	if !ok || len(id) != base64.RawURLEncoding.EncodedLen(32) {
+		return ""
+	}
+	if _, err := base64.RawURLEncoding.Strict().DecodeString(id); err != nil {
+		return ""
+	}
+	return OIDCFlowCookiePrefix + id
+}
+
 func SetOIDCFlowCookie(w http.ResponseWriter, flow OIDCFlow) error {
+	name := oidcFlowCookieName(flow.State)
+	if name == "" {
+		return ErrInvalidOIDCFlow
+	}
 	value, err := jwt.NewWithClaims(jwt.SigningMethodHS256, flow).SignedString(oidcFlowSigningKey())
 	if err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     OIDCFlowCookieName,
+		Name:     name,
 		Value:    value,
 		Path:     "/auth/oidc",
 		Domain:   cookieDomain(),
@@ -78,8 +95,12 @@ func SetOIDCFlowCookie(w http.ResponseWriter, flow OIDCFlow) error {
 	return nil
 }
 
-func ReadOIDCFlowCookie(r *http.Request) (OIDCFlow, error) {
-	cookie, err := r.Cookie(OIDCFlowCookieName)
+func ReadOIDCFlowCookie(r *http.Request, state string) (OIDCFlow, error) {
+	name := oidcFlowCookieName(state)
+	if name == "" {
+		return OIDCFlow{}, ErrInvalidOIDCFlow
+	}
+	cookie, err := r.Cookie(name)
 	if err != nil {
 		return OIDCFlow{}, ErrInvalidOIDCFlow
 	}
@@ -87,15 +108,19 @@ func ReadOIDCFlowCookie(r *http.Request) (OIDCFlow, error) {
 	token, err := jwt.ParseWithClaims(cookie.Value, &claims, func(token *jwt.Token) (any, error) {
 		return oidcFlowSigningKey(), nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}), jwt.WithAudience(oidcFlowAudience), jwt.WithExpirationRequired())
-	if err != nil || !token.Valid || claims.State == "" || claims.Nonce == "" || claims.CodeVerifier == "" {
+	if err != nil || !token.Valid || claims.State != state || claims.Nonce == "" || claims.CodeVerifier == "" {
 		return OIDCFlow{}, ErrInvalidOIDCFlow
 	}
 	return claims, nil
 }
 
-func ClearOIDCFlowCookie(w http.ResponseWriter) {
+func ClearOIDCFlowCookie(w http.ResponseWriter, state string) {
+	name := oidcFlowCookieName(state)
+	if name == "" {
+		return
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     OIDCFlowCookieName,
+		Name:     name,
 		Value:    "",
 		Path:     "/auth/oidc",
 		Domain:   cookieDomain(),
