@@ -80,6 +80,7 @@ export function AuthInitializer({
           googleClientId: cfg.google_client_id,
           // Explicit self-host opt-in; absent/false keeps CLI callbacks loopback-only.
           allowPrivateCliCallback: cfg.allow_private_cli_callback === true,
+          oidcProviderName: cfg.oidc_provider_name,
           // Old servers omit this field — treat that as "creation allowed"
           // (the managed-cloud default) rather than blocking the UI.
           workspaceCreationDisabled: cfg.workspace_creation_disabled === true,

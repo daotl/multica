@@ -8,6 +8,7 @@ import { useConfigStore } from "@multica/core/config";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { paths, resolvePostAuthDestination } from "@multica/core/paths";
 import { api } from "@multica/core/api";
+import type { User } from "@multica/core/types";
 import { createLogger } from "@multica/core/logger";
 import {
   CliAuthorizeCard,
@@ -43,6 +44,27 @@ interface PendingCliAuth {
 interface DesktopHandoffState {
   token: string;
   nonce?: string;
+  mobile?: boolean;
+}
+
+function oidcAppState(appState: string) {
+  const parts = new Map<string, string>();
+  for (const part of appState.split(",")) {
+    const separator = part.indexOf(":");
+    if (separator < 0) continue;
+    try {
+      parts.set(part.slice(0, separator), decodeURIComponent(part.slice(separator + 1)));
+    } catch {
+      // Ignore malformed individual fields without affecting the others.
+    }
+  }
+  return parts;
+}
+
+function nativeCallbackUrl(handoff: DesktopHandoffState) {
+  return handoff.mobile
+    ? `multica://auth/callback?token=${encodeURIComponent(handoff.token)}`
+    : buildDesktopCallbackUrl(handoff.token, handoff.nonce);
 }
 
 function CallbackContent() {
@@ -51,6 +73,7 @@ function CallbackContent() {
   const searchParams = useSearchParams();
   const qc = useQueryClient();
   const loginWithGoogle = useAuthStore((s) => s.loginWithGoogle);
+  const loginWithOIDC = useAuthStore((s) => s.loginWithOIDC);
   const allowPrivateCliCallback = useConfigStore(
     (s) => s.allowPrivateCliCallback,
   );
@@ -70,7 +93,7 @@ function CallbackContent() {
     const code = searchParams.get("code");
     const errorParam = searchParams.get("error");
     if (errorParam) {
-      authLogger.warn("Google OAuth returned an error parameter", errorParam);
+      authLogger.warn("OAuth returned an error parameter");
       setError(
         errorParam === "access_denied"
           ? { kind: "access_denied" }
@@ -88,7 +111,64 @@ function CallbackContent() {
       return;
     }
 
+    const completeWebLogin = async (user: User, nextUrl: string | null) => {
+      const list = await api.listWorkspaces();
+      qc.setQueryData(workspaceKeys.list(), list);
+      if (nextUrl) {
+        router.push(nextUrl);
+        return;
+      }
+      if (!user.onboarded_at) {
+        try {
+          const invites = await api.listMyInvitations();
+          if (invites.length > 0) {
+            qc.setQueryData(workspaceKeys.myInvitations(), invites);
+            router.push(paths.invitations());
+            return;
+          }
+        } catch {
+          // Invitation lookup failure must not block sign-in.
+        }
+      }
+      router.push(resolvePostAuthDestination(list, user.onboarded_at != null));
+    };
+
     const stateParam = searchParams.get("state");
+    if (stateParam?.startsWith("oidc.")) {
+      if (configStatus === "idle" || configStatus === "loading") return;
+      exchangedCodeRef.current = code;
+      loginWithOIDC(code, stateParam)
+        .then(({ user, token, appState }) => {
+          const destination = oidcAppState(appState);
+          const cliCallback = destination.get("cli_callback");
+          if (cliCallback) {
+            if (!validateCliCallback(cliCallback, { allowPrivateIps: allowPrivateCliCallback })) {
+              setError({ kind: "invalid_cli_callback" });
+              return;
+            }
+            setPendingCliAuth({
+              token, email: user.email, callbackUrl: cliCallback,
+              cliState: destination.get("cli_state") ?? "",
+            });
+            return;
+          }
+          const platform = destination.get("platform");
+          if (platform === "desktop" || platform === "mobile") {
+            const handoff = { token, nonce: destination.get("desktop_nonce"), mobile: platform === "mobile" };
+            if (!handoff.mobile && !handoff.nonce) {
+              setError({ kind: "invalid_state" });
+              return;
+            }
+            setDesktopHandoff(handoff);
+            window.location.href = nativeCallbackUrl(handoff);
+            return;
+          }
+          setLoggedInCookie();
+          return completeWebLogin(user, sanitizeNextUrl(destination.get("next") ?? null));
+        })
+        .catch((err) => setError(callbackErrorFrom(err)));
+      return;
+    }
     const peeked = peekGoogleOAuthState(stateParam);
     if (!peeked) {
       exchangedCodeRef.current = code;
@@ -153,7 +233,7 @@ function CallbackContent() {
           setError(callbackErrorFrom(err));
         });
     } else if (isDesktop) {
-      // Desktop flow: exchange code for token, then redirect via deep link
+      // Native app flow: exchange code for token, then redirect via deep link.
       api
         .googleLogin(code, redirectUri)
         .then(({ token }) => {
@@ -167,50 +247,7 @@ function CallbackContent() {
     } else {
       // Normal web flow
       loginWithGoogle(code, redirectUri)
-        .then(async (loggedInUser) => {
-          const wsList = await api.listWorkspaces();
-          qc.setQueryData(workspaceKeys.list(), wsList);
-          const onboarded = loggedInUser.onboarded_at != null;
-
-          // 1. nextUrl wins: a `next=/invite/<id>` always survives the OAuth
-          //    round-trip — the user clicked a specific link and we should
-          //    honor exactly that destination.
-          if (nextUrl) {
-            router.push(nextUrl);
-            return;
-          }
-
-          // 2. Un-onboarded users may have pending invitations on their
-          //    email even when no `next=` was carried (came from a fresh
-          //    login on multica.ai instead of clicking the email link,
-          //    or `state` was lost across the round-trip). Look them up by
-          //    email and route to the batch /invitations page if any.
-          //    Already-onboarded users skip this lookup — their new invites
-          //    surface in the sidebar dropdown, not as a forced wall.
-          if (!onboarded) {
-            try {
-              const invites = await api.listMyInvitations();
-              if (invites.length > 0) {
-                qc.setQueryData(workspaceKeys.myInvitations(), invites);
-                router.push(paths.invitations());
-                return;
-              }
-            } catch {
-              // Network blip on the invite lookup is non-fatal — fall through
-              // to the normal post-auth destination so the user isn't stuck
-              // on a blank callback screen. Worst case they land on
-              // /onboarding and the sidebar will surface invites later.
-            }
-          }
-
-          // 3. Default: hand off to the resolver (onboarding for first-timers,
-          //    first workspace for returning users, /workspaces/new for
-          //    onboarded users with zero workspaces). Source-attribution
-          //    backfill for onboarded users with no recorded source is
-          //    handled by `<SourceBackfillModal />` inside the dashboard
-          //    shell — not a route detour, so we route straight to dest.
-          router.push(resolvePostAuthDestination(wsList, onboarded));
-        })
+        .then((loggedInUser) => completeWebLogin(loggedInUser, nextUrl))
         .catch((err) => {
           authLogger.error("Web Google OAuth callback failed", err);
           setError(callbackErrorFrom(err));
@@ -219,6 +256,7 @@ function CallbackContent() {
   }, [
     searchParams,
     loginWithGoogle,
+    loginWithOIDC,
     router,
     qc,
     allowPrivateCliCallback,
@@ -282,23 +320,20 @@ function CallbackContent() {
         <Card className="w-full max-w-sm">
           <CardHeader className="text-center">
             <CardTitle className="text-display-sm">
-              {t(($) => $.web.desktop_handoff.opening_title)}
+              {t(($) => desktopHandoff.mobile ? $.web.mobile_handoff.opening_title : $.web.desktop_handoff.opening_title)}
             </CardTitle>
             <CardDescription>
-              {t(($) => $.web.desktop_handoff.opening_description)}
+              {t(($) => desktopHandoff.mobile ? $.web.mobile_handoff.opening_description : $.web.desktop_handoff.opening_description)}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex justify-center">
             <Button
               variant="outline"
               onClick={() => {
-                window.location.href = buildDesktopCallbackUrl(
-                  desktopHandoff.token,
-                  desktopHandoff.nonce,
-                );
+                window.location.href = nativeCallbackUrl(desktopHandoff);
               }}
             >
-              {t(($) => $.web.desktop_handoff.open_button)}
+              {t(($) => desktopHandoff.mobile ? $.web.mobile_handoff.open_button : $.web.desktop_handoff.open_button)}
             </Button>
           </CardContent>
         </Card>

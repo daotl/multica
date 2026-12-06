@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { sanitizeNextUrl, useAuthStore } from "@multica/core/auth";
@@ -67,6 +67,7 @@ function LoginPageContent() {
   const qc = useQueryClient();
   const { t } = useT("auth");
   const googleClientId = useConfigStore((state) => state.googleClientId);
+  const oidcProviderName = useConfigStore((state) => state.oidcProviderName);
   const allowPrivateCliCallback = useConfigStore(
     (state) => state.allowPrivateCliCallback,
   );
@@ -92,6 +93,14 @@ function LoginPageContent() {
   const platform = searchParams.get("platform");
   const desktopNonce = searchParams.get("desktop_nonce") || "";
   const isDesktopHandoff = platform === "desktop" && cliCallbackRaw === null;
+  const isMobileHandoff = platform === "mobile" && cliCallbackRaw === null;
+  const isAppHandoff = isDesktopHandoff || isMobileHandoff;
+  const appHandoffUrl = useCallback(
+    (token: string) => isMobileHandoff
+      ? `multica://auth/callback?token=${encodeURIComponent(token)}`
+      : buildDesktopCallbackUrl(token, desktopNonce),
+    [isMobileHandoff, desktopNonce],
+  );
   // `next` carries a protected URL the user was originally headed to
   // (e.g. /invite/{id}). With URL-driven workspaces there is no legacy
   // "/issues" default — if `next` is absent we decide after login based on
@@ -99,8 +108,8 @@ function LoginPageContent() {
   // cannot bounce the user off-origin after a successful login.
   const nextUrl = sanitizeNextUrl(searchParams.get("next"));
 
-  const [desktopToken, setDesktopToken] = useState<string | null>(null);
-  const [desktopError, setDesktopError] = useState("");
+  const [handoffToken, setHandoffToken] = useState<string | null>(null);
+  const [handoffError, setHandoffError] = useState("");
   const desktopHandoffStartedRef = useRef(false);
   const hasOnboarded = useHasOnboarded();
 
@@ -119,7 +128,7 @@ function LoginPageContent() {
       return;
     }
     if (cliCallbackRaw !== null) return;
-    if (isDesktopHandoff) {
+    if (isAppHandoff) {
       if (desktopHandoffStartedRef.current) return;
       desktopHandoffStartedRef.current = true;
       // Desktop opened the browser for login but the web session is already
@@ -128,14 +137,18 @@ function LoginPageContent() {
       api
         .issueCliToken()
         .then(({ token }) => {
-          setDesktopToken(token);
-          window.location.href = buildDesktopCallbackUrl(token, desktopNonce);
+          setHandoffToken(token);
+          window.location.href = appHandoffUrl(token);
         })
         .catch((err) => {
-          setDesktopError(
+          setHandoffError(
             err instanceof Error
               ? err.message
-              : t(($) => $.web.desktop_handoff.prepare_failed),
+              : t(($) =>
+                  isMobileHandoff
+                    ? $.web.mobile_handoff.prepare_failed
+                    : $.web.desktop_handoff.prepare_failed,
+                ),
           );
         });
       return;
@@ -166,15 +179,16 @@ function LoginPageContent() {
     router,
     nextUrl,
     cliCallbackRaw,
-    isDesktopHandoff,
-    desktopNonce,
+    isAppHandoff,
+    isMobileHandoff,
+    appHandoffUrl,
     hasOnboarded,
     qc,
     t,
   ]);
 
   const handleSuccess = async () => {
-    if (isDesktopHandoff) return;
+    if (isAppHandoff) return;
     // Read the latest user snapshot directly — the closure's `hasOnboarded`
     // was captured before login completed and would be stale here.
     const currentUser = useAuthStore.getState().user;
@@ -202,6 +216,14 @@ function LoginPageContent() {
       : {}),
   };
 
+  const authAppState = [
+    ["platform", isMobileHandoff ? "mobile" : googleStatePayload.platform],
+    ["desktop_nonce", googleStatePayload.desktopNonce],
+    ["next", nextUrl],
+    ["cli_callback", googleStatePayload.cliCallback],
+    ["cli_state", googleStatePayload.cliState],
+  ].flatMap(([key, value]) => value ? [`${key}:${encodeURIComponent(value)}`] : []).join(",");
+
   if (awaitingPrivateCliConfig) {
     return (
       <div className="flex min-h-screen items-center justify-center">
@@ -219,16 +241,20 @@ function LoginPageContent() {
   // While the desktop handoff is in progress (or has produced a token/error),
   // render a dedicated screen instead of flashing the login form or redirecting
   // away to a workspace page.
-  if (isDesktopHandoff && user) {
-    if (desktopError) {
+  if (isAppHandoff && user) {
+    if (handoffError) {
       return (
         <div className="flex min-h-screen items-center justify-center">
           <Card className="w-full max-w-sm">
             <CardHeader className="text-center">
               <CardTitle className="text-display-sm">
-                {t(($) => $.web.desktop_handoff.failed_title)}
+                {t(($) =>
+                  isMobileHandoff
+                    ? $.web.mobile_handoff.failed_title
+                    : $.web.desktop_handoff.failed_title,
+                )}
               </CardTitle>
-              <CardDescription>{desktopError}</CardDescription>
+              <CardDescription>{handoffError}</CardDescription>
             </CardHeader>
           </Card>
         </div>
@@ -239,26 +265,39 @@ function LoginPageContent() {
         <Card className="w-full max-w-sm">
           <CardHeader className="text-center">
             <CardTitle className="text-display-sm">
-              {t(($) => $.web.desktop_handoff.opening_title)}
+              {t(($) =>
+                isMobileHandoff
+                  ? $.web.mobile_handoff.opening_title
+                  : $.web.desktop_handoff.opening_title,
+              )}
             </CardTitle>
             <CardDescription>
-              {desktopToken
-                ? t(($) => $.web.desktop_handoff.opening_description)
-                : t(($) => $.web.desktop_handoff.preparing)}
+              {handoffToken
+                ? t(($) =>
+                    isMobileHandoff
+                      ? $.web.mobile_handoff.opening_description
+                      : $.web.desktop_handoff.opening_description,
+                  )
+                : t(($) =>
+                    isMobileHandoff
+                      ? $.web.mobile_handoff.preparing
+                      : $.web.desktop_handoff.preparing,
+                  )}
             </CardDescription>
           </CardHeader>
           <CardContent className="flex justify-center">
-            {desktopToken ? (
+            {handoffToken ? (
               <Button
                 variant="outline"
                 onClick={() => {
-                  window.location.href = buildDesktopCallbackUrl(
-                    desktopToken,
-                    desktopNonce,
-                  );
+                  window.location.href = appHandoffUrl(handoffToken);
                 }}
               >
-                {t(($) => $.web.desktop_handoff.open_button)}
+                {t(($) =>
+                  isMobileHandoff
+                    ? $.web.mobile_handoff.open_button
+                    : $.web.desktop_handoff.open_button,
+                )}
               </Button>
             ) : (
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -279,6 +318,11 @@ function LoginPageContent() {
               redirectUri: `${window.location.origin}/auth/callback`,
               statePayload: googleStatePayload,
             }
+          : undefined
+      }
+      oidc={
+        oidcProviderName
+          ? { providerName: oidcProviderName, appState: authAppState }
           : undefined
       }
       cliCallback={

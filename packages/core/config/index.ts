@@ -17,6 +17,7 @@ interface ConfigState {
   // Explicit self-host opt-in for RFC 1918 IPv4 CLI callback hosts. Defaults
   // to false so only loopback hosts (localhost, 127.0.0.1, [::1]) are accepted.
   allowPrivateCliCallback: boolean;
+  oidcProviderName: string;
   daemonServerUrl: string;
   daemonAppUrl: string;
   daemonConfigStatus: DaemonConfigStatus;
@@ -65,6 +66,7 @@ interface ConfigState {
     allowSignup: boolean;
     googleClientId?: string;
     allowPrivateCliCallback?: boolean;
+    oidcProviderName?: string;
     workspaceCreationDisabled?: boolean;
     vcsIntegrationAvailable?: boolean;
   }) => void;
@@ -92,6 +94,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   allowSignup: true,
   googleClientId: "",
   allowPrivateCliCallback: false,
+  oidcProviderName: "",
   daemonServerUrl: "",
   daemonAppUrl: "",
   daemonConfigStatus: "loading",
@@ -113,12 +116,14 @@ export const configStore = createStore<ConfigState>((set) => ({
     allowSignup,
     googleClientId = "",
     allowPrivateCliCallback = false,
+    oidcProviderName = "",
     workspaceCreationDisabled = false,
     vcsIntegrationAvailable = false,
   }) =>
     set({
       allowSignup,
       googleClientId,
+      oidcProviderName,
       allowPrivateCliCallback,
       workspaceCreationDisabled,
       vcsIntegrationAvailable,
