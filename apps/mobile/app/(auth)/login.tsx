@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyboardAvoidingView, Platform, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { router } from "expo-router";
@@ -31,6 +31,8 @@ export default function Login() {
   const [error, setError] = useState<string | null>(null);
   const [oidcProviderName, setOidcProviderName] = useState<string | null>(null);
   const [oidcSubmitting, setOidcSubmitting] = useState(false);
+  const submitInFlight = useRef(false);
+  const busy = submitting || oidcSubmitting;
   const webURL = process.env.EXPO_PUBLIC_WEB_URL ?? "";
 
   useEffect(() => {
@@ -45,7 +47,8 @@ export default function Login() {
 
   const onSubmit = async () => {
     const trimmed = email.trim();
-    if (!trimmed) return;
+    if (!trimmed || submitInFlight.current) return;
+    submitInFlight.current = true;
     void Haptics.selectionAsync();
     setSubmitting(true);
     setError(null);
@@ -56,14 +59,17 @@ export default function Login() {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(mapAuthError(err, t("login.send_failed"), (key) => i18n.t(`auth:${key}`)));
     } finally {
+      submitInFlight.current = false;
       setSubmitting(false);
     }
   };
 
   const onOIDCLogin = async () => {
+    if (submitInFlight.current) return;
     const nonce = randomUUID();
     const mobileLoginUrl = buildMobileLoginUrl(webURL, nonce);
     if (!mobileLoginUrl) return;
+    submitInFlight.current = true;
     void Haptics.selectionAsync();
     setOidcSubmitting(true);
     setError(null);
@@ -89,6 +95,7 @@ export default function Login() {
         mapAuthError(err, "Couldn't complete single sign-on. Try again."),
       );
     } finally {
+      submitInFlight.current = false;
       setOidcSubmitting(false);
     }
   };
@@ -123,7 +130,7 @@ export default function Login() {
               onChangeText={setEmail}
               onSubmitEditing={onSubmit}
               returnKeyType="send"
-              editable={!submitting}
+              editable={!busy}
               invalid={!!error}
             />
             {error ? (
@@ -133,7 +140,7 @@ export default function Login() {
 
           <Button
             size="lg"
-            disabled={submitting || !email.trim()}
+            disabled={busy || !email.trim()}
             onPress={onSubmit}
           >
             <Text>{submitting ? t("login.sending") : t("login.send_code")}</Text>
@@ -149,7 +156,7 @@ export default function Login() {
               <Button
                 variant="outline"
                 size="lg"
-                disabled={submitting || oidcSubmitting}
+                disabled={busy}
                 onPress={onOIDCLogin}
               >
                 <Text>
