@@ -135,6 +135,7 @@ Configure one discovery-capable OIDC provider, such as Authentik or GitLab. Leav
 | `OIDC_CLIENT_SECRET` | empty | OIDC client secret |
 | `OIDC_REDIRECT_URI` | `http://localhost:3000/auth/callback` | Registered frontend callback URL |
 | `OIDC_PROVIDER_NAME` | `OpenID Connect` | Login button label, for example `Authentik` or `GitLab` |
+| `OIDC_ONLY` | `false` | Set `true` to allow only the configured OIDC provider for interactive sign-in and signup. Existing signup restrictions still apply. |
 | `OIDC_SCOPES` | `openid profile email` | Space-separated scopes; `openid` is always added |
 | `OIDC_ALLOWED_GROUPS` | empty | Optional comma-separated group allowlist; access requires one exact match |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim containing a group string or array; GitLab can use `groups_direct` |

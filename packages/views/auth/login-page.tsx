@@ -19,6 +19,7 @@ import {
   InputOTPGroup,
   InputOTPSlot,
 } from "@multica/ui/components/ui/input-otp";
+import { useConfigStore } from "@multica/core/config";
 import { useAuthStore } from "@multica/core/auth";
 import { workspaceKeys } from "@multica/core/workspace/queries";
 import { api } from "@multica/core/api";
@@ -98,6 +99,7 @@ export function LoginPage({
 }: LoginPageProps) {
   const { t } = useT("auth");
   const qc = useQueryClient();
+  const oidcOnly = useConfigStore((state) => state.oidcOnly);
   const [step, setStep] = useState<"email" | "code" | "cli_confirm">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -423,9 +425,7 @@ export function LoginPage({
           <CardTitle className="text-display-sm">
             {t(($) => $.signin.title)}
           </CardTitle>
-          <CardDescription>
-            {t(($) => $.signin.description)}
-          </CardDescription>
+          {!oidcOnly && <CardDescription>{t(($) => $.signin.description)}</CardDescription>}
         </CardHeader>
         <CardContent className="space-y-4">
           {sessionExpired && (
@@ -437,7 +437,8 @@ export function LoginPage({
               </AlertDescription>
             </Alert>
           )}
-          <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
+          {oidcOnly && error && <p role="alert">{error}</p>}
+          {!oidcOnly && <form id="login-form" onSubmit={handleSendCode} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="login-email">{t(($) => $.common.email)}</Label>
               <Input
@@ -453,10 +454,10 @@ export function LoginPage({
             {error && (
               <p className="text-body text-destructive">{error}</p>
             )}
-          </form>
+          </form>}
         </CardContent>
         <CardFooter className="flex flex-col gap-3">
-          <Button
+          {!oidcOnly && <Button
             type="submit"
             form="login-form"
             className="w-full"
@@ -466,8 +467,8 @@ export function LoginPage({
             {loading
               ? t(($) => $.signin.sending)
               : t(($) => $.signin.continue)}
-          </Button>
-          {(google || onGoogleLogin) && (
+          </Button>}
+          {!oidcOnly && (google || onGoogleLogin) && (
             <Button
               type="button"
               variant="outline"

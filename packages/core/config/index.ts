@@ -18,6 +18,7 @@ interface ConfigState {
   // to false so only loopback hosts (localhost, 127.0.0.1, [::1]) are accepted.
   allowPrivateCliCallback: boolean;
   oidcProviderName: string;
+  oidcOnly: boolean;
   daemonServerUrl: string;
   daemonAppUrl: string;
   daemonConfigStatus: DaemonConfigStatus;
@@ -67,6 +68,7 @@ interface ConfigState {
     googleClientId?: string;
     allowPrivateCliCallback?: boolean;
     oidcProviderName?: string;
+    oidcOnly?: boolean;
     workspaceCreationDisabled?: boolean;
     vcsIntegrationAvailable?: boolean;
   }) => void;
@@ -95,6 +97,7 @@ export const configStore = createStore<ConfigState>((set) => ({
   googleClientId: "",
   allowPrivateCliCallback: false,
   oidcProviderName: "",
+  oidcOnly: false,
   daemonServerUrl: "",
   daemonAppUrl: "",
   daemonConfigStatus: "loading",
@@ -117,6 +120,7 @@ export const configStore = createStore<ConfigState>((set) => ({
     googleClientId = "",
     allowPrivateCliCallback = false,
     oidcProviderName = "",
+    oidcOnly = false,
     workspaceCreationDisabled = false,
     vcsIntegrationAvailable = false,
   }) =>
@@ -124,6 +128,7 @@ export const configStore = createStore<ConfigState>((set) => ({
       allowSignup,
       googleClientId,
       oidcProviderName,
+      oidcOnly,
       allowPrivateCliCallback,
       workspaceCreationDisabled,
       vcsIntegrationAvailable,

@@ -1060,6 +1060,7 @@ export interface AppConfigResponse {
    * (self-host LAN only; off by default so only loopback callbacks are allowed). */
   allow_private_cli_callback?: boolean;
   oidc_provider_name?: string;
+  oidc_only?: boolean;
   posthog_key?: string;
   posthog_host?: string;
   analytics_environment?: string;
@@ -1374,6 +1375,7 @@ export const AppConfigSchema = z.object({
   google_client_id: OptionalStringSchema,
   allow_private_cli_callback: BooleanWithDefaultSchema(false).optional(),
   oidc_provider_name: OptionalStringSchema,
+  oidc_only: z.boolean().optional(),
   posthog_key: OptionalStringSchema,
   posthog_host: OptionalStringSchema,
   analytics_environment: OptionalStringSchema,

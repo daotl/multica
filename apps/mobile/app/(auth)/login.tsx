@@ -29,6 +29,7 @@ export default function Login() {
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [oidcOnly, setOIDCOnly] = useState(false);
   const [oidcProviderName, setOidcProviderName] = useState<string | null>(null);
   const [oidcSubmitting, setOidcSubmitting] = useState(false);
   const submitInFlight = useRef(false);
@@ -38,7 +39,10 @@ export default function Login() {
   useEffect(() => {
     let active = true;
     void api.getPublicAuthConfig().then((config) => {
-      if (active) setOidcProviderName(config.oidcProviderName ?? null);
+      if (active) {
+        setOidcProviderName(config.oidcProviderName ?? null);
+        setOIDCOnly(config.oidcOnly ?? false);
+      }
     }).catch(() => {});
     return () => {
       active = false;
@@ -119,6 +123,8 @@ export default function Login() {
             </View>
           </View>
 
+          {oidcOnly && error && <Text className="text-sm text-destructive">{error}</Text>}
+          {!oidcOnly && <>
           <View className="gap-3">
             <TextField
               autoCapitalize="none"
@@ -146,13 +152,14 @@ export default function Login() {
             <Text>{submitting ? t("login.sending") : t("login.send_code")}</Text>
           </Button>
 
+          </>}
           {oidcProviderName && webURL ? (
             <View className="gap-4">
-              <View className="flex-row items-center gap-3">
+              {!oidcOnly && <View className="flex-row items-center gap-3">
                 <View className="h-px flex-1 bg-border" />
                 <Text className="text-xs text-muted-foreground">or</Text>
                 <View className="h-px flex-1 bg-border" />
-              </View>
+              </View>}
               <Button
                 variant="outline"
                 size="lg"

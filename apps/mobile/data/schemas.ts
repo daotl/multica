@@ -43,12 +43,15 @@ import { IssueSchema } from "@multica/core/api/schemas";
 
 export interface PublicAuthConfig {
   oidcProviderName?: string;
+  oidcOnly?: boolean;
 }
 
 export const PublicAuthConfigSchema = z.object({
   oidc_provider_name: z.string().optional(),
+  oidc_only: z.boolean().optional(),
 }).loose().transform((value) => ({
   oidcProviderName: value.oidc_provider_name,
+  oidcOnly: value.oidc_only,
 }));
 
 export const EMPTY_PUBLIC_AUTH_CONFIG: PublicAuthConfig = {};

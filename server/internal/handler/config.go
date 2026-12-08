@@ -11,7 +11,18 @@ import (
 	"github.com/multica-ai/multica/server/internal/storage"
 )
 
+func oidcOnly() bool { return os.Getenv("OIDC_ONLY") == "true" }
+
+func rejectNonOIDCLogin(w http.ResponseWriter) bool {
+	if !oidcOnly() {
+		return false
+	}
+	writeError(w, http.StatusForbidden, "sign in with the configured OIDC provider")
+	return true
+}
+
 type AppConfig struct {
+	OIDCOnly  bool   `json:"oidc_only,omitempty"`
 	CdnDomain string `json:"cdn_domain"`
 	// The origin used for durable private-attachment Markdown links. Clients
 	// use it only to recognize links belonging to this deployment.
@@ -149,6 +160,10 @@ func (h *Handler) GetConfig(w http.ResponseWriter, r *http.Request) {
 		GoogleClientID:                     os.Getenv("GOOGLE_CLIENT_ID"),
 		AllowPrivateCliCallback:            os.Getenv("ALLOW_PRIVATE_CLI_CALLBACK") == "true",
 		WorkspaceCreationDisabled:          os.Getenv("DISABLE_WORKSPACE_CREATION") == "true",
+	}
+	config.OIDCOnly = oidcOnly()
+	if config.OIDCOnly {
+		config.GoogleClientID = ""
 	}
 	if oidcEnabled {
 		config.OIDCProviderName = oidcProviderName
